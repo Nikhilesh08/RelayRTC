@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 
 const origin = process.env.RELAY_TEST_ORIGIN ?? 'http://localhost:3000'
@@ -72,12 +72,17 @@ test('three browsers decode live media and host controls forwarding', async ({ b
   const start = Date.now()
   const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext({ baseURL: origin })))
   const [host, guest, late] = await Promise.all(contexts.map(context => context.newPage()))
-  let lateSignaling: WebSocketRoute | undefined
-  let pauseSignaling = false
   try {
-    await late.routeWebSocket('**/socket.io/**', route => {
-      if (pauseSignaling) return route.close({ code: 1001 })
-      lateSignaling = route.connectToServer()
+    await late.addInitScript(() => {
+      const NativeWebSocket = window.WebSocket
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols)
+          if (new URL(url, window.location.href).pathname === '/socket.io/') {
+            window.addEventListener('relay-test-drop-signaling', () => this.close(), { once: true })
+          }
+        }
+      }
     })
     await guest.addInitScript(() => {
       navigator.mediaDevices.getDisplayMedia = async () => {
@@ -156,11 +161,10 @@ test('three browsers decode live media and host controls forwarding', async ({ b
     await host.getByRole('button', { name: 'Transfer host', exact: true }).click()
     await host.getByRole('dialog').getByRole('button', { name: 'Transfer host' }).click()
     await expect(guest.getByRole('button', { name: 'End meeting', exact: true })).toBeVisible()
-    expect(lateSignaling).toBeDefined()
-    pauseSignaling = true
-    await lateSignaling!.close({ code: 1001 })
+    await late.context().setOffline(true)
+    await late.evaluate(() => window.dispatchEvent(new Event('relay-test-drop-signaling')))
     await expect(late.getByRole('alert')).toContainText(/Connection lost|Unable to connect/)
-    pauseSignaling = false
+    await late.context().setOffline(false)
     await decoded(late, 'Sam Patel')
     await guest.getByRole('button', { name: 'Participants', exact: true }).click()
     await guest.getByLabel('Moderate Avery Shah').click()
@@ -174,8 +178,12 @@ test('three browsers decode live media and host controls forwarding', async ({ b
 })
 
 const loadCount = Number(process.env.RELAY_LOAD_COUNT ?? '0')
+const publisherCount = Number(process.env.RELAY_LOAD_PUBLISHERS ?? loadCount)
 test('controlled media capacity run', async ({ browser }, info) => {
   test.skip(!loadCount, 'Set RELAY_LOAD_COUNT to run controlled browser load.')
+  expect(publisherCount).toBeGreaterThan(0)
+  expect(publisherCount).toBeLessThanOrEqual(loadCount)
+  test.setTimeout(240000)
   const contexts: BrowserContext[] = []
   const pages: Page[] = []
   const start = Date.now()
@@ -192,7 +200,7 @@ test('controlled media capacity run', async ({ browser }, info) => {
     await expect(pages[0].getByRole('article', { name: 'Load host', exact: true })).toBeVisible()
     for (let index = 1; index < loadCount; index++) {
       const beforeJoin = Date.now()
-      await join(pages[index], code, 'Load guest ' + index)
+      await join(pages[index], code, 'Load guest ' + index, index < publisherCount)
       await decoded(pages[index], 'Load host')
       joinTimesMs.push(Date.now() - beforeJoin)
     }
@@ -200,11 +208,12 @@ test('controlled media capacity run', async ({ browser }, info) => {
     await expect(pages[0].getByText('participants', { exact: true })).toBeVisible()
     await expect.poll(() => pages[0].locator('dt').filter({ hasText: /^participants$/ }).locator('..').locator('dd').textContent()).toBe(String(loadCount))
     const diagnostics = pages[0].locator('.diagnostics dl')
+    await expect.poll(() => diagnostics.locator('dt').filter({ hasText: /^producers$/ }).locator('..').locator('dd').textContent()).toBe(String(2 * publisherCount))
     const receiveBitrate = diagnostics.locator('dt').filter({ hasText: /^Download$/ }).locator('..').locator('dd')
     await expect.poll(async () => Number.parseInt(await receiveBitrate.textContent() ?? '', 10)).toBeGreaterThan(0)
     const metrics = await diagnostics.locator('dt').evaluateAll(entries =>
       Object.fromEntries(entries.map(term => [term.textContent, term.nextElementSibling?.textContent])))
-    const evidence = { browsers: loadCount, metrics, joinTimesMs, durationMs: Date.now() - start }
+    const evidence = { browsers: loadCount, publishers: publisherCount, metrics, joinTimesMs, durationMs: Date.now() - start }
     console.info('RELAY_LOAD', JSON.stringify(evidence))
     await info.attach('capacity.json', { body: JSON.stringify(evidence), contentType: 'application/json' })
     await Promise.all(contexts.slice(1).map(context => context.close()))

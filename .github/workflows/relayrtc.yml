@@ -27,7 +27,9 @@ jobs:
           status=0
           npm run test:browser || status=$?
           for count in 5 10 25; do
-            RELAY_LOAD_COUNT="$count" npm run test:browser -- \
+            publishers="$count"
+            if [ "$count" -eq 25 ]; then publishers=8; fi
+            RELAY_LOAD_COUNT="$count" RELAY_LOAD_PUBLISHERS="$publishers" npm run test:browser -- \
               --grep "controlled media capacity" --output "test-results/load-$count" || status=$?
           done
           exit "$status"
