@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 
 const origin = process.env.RELAY_TEST_ORIGIN ?? 'http://localhost:3000'
@@ -29,12 +29,14 @@ async function join(page: Page, code: string, name: string, camera = true) {
   }
   await page.getByRole('button', { name: 'Join meeting' }).click()
 }
-async function decoded(page: Page, name: string) {
-  const video = page.getByRole('article', { name, exact: true }).locator('video')
+function decoded(page: Page, name: string) {
+  return decodedVideo(page.getByRole('article', { name, exact: true }).locator('video'))
+}
+async function decodedVideo(video: Locator) {
   await expect.poll(async () => video.evaluate(element => {
     const media = element as HTMLVideoElement
-    return { active: media.videoWidth > 0 && media.currentTime > 0, frames: media.getVideoPlaybackQuality().totalVideoFrames }
-  }).catch(() => ({ active: false, frames: 0 }))).toMatchObject({ active: true })
+    return media.videoWidth > 0 && media.currentTime > 0 ? media.getVideoPlaybackQuality().totalVideoFrames : 0
+  }).catch(() => 0)).toBeGreaterThan(0)
   return video.evaluate(element => (element as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames)
 }
 async function audioFlows(page: Page, count: number) {
@@ -70,7 +72,29 @@ test('three browsers decode live media and host controls forwarding', async ({ b
   const start = Date.now()
   const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext({ baseURL: origin })))
   const [host, guest, late] = await Promise.all(contexts.map(context => context.newPage()))
+  let lateSignaling: WebSocketRoute | undefined
+  let pauseSignaling = false
   try {
+    await late.routeWebSocket('**/socket.io/**', route => {
+      if (pauseSignaling) return route.close({ code: 1001 })
+      lateSignaling = route.connectToServer()
+    })
+    await guest.addInitScript(() => {
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 640; canvas.height = 360
+        const context = canvas.getContext('2d')!
+        const stream = canvas.captureStream(12)
+        function draw(time: number) {
+          if (stream.getVideoTracks()[0]?.readyState === 'ended') return
+          context.fillStyle = Math.floor(time / 250) % 2 ? '#315b48' : '#a7c4a0'
+          context.fillRect(0, 0, canvas.width, canvas.height)
+          requestAnimationFrame(draw)
+        }
+        requestAnimationFrame(draw)
+        return stream
+      }
+    })
     await account(contexts[0])
     await host.goto('/meetings')
     await expect(host.getByRole('heading', { name: 'Meetings', exact: true })).toBeVisible()
@@ -101,6 +125,12 @@ test('three browsers decode live media and host controls forwarding', async ({ b
       body: JSON.stringify({ participants: 3, frames, durationMs: Date.now() - start, directedAudioStreams: 6 }),
       contentType: 'application/json',
     })
+    await guest.getByRole('button', { name: 'Share screen' }).click()
+    await decodedVideo(host.locator('.screen-tile video'))
+    await expect(host.locator('.screen-tile')).toContainText('Jordan Lee')
+    await host.screenshot({ path: info.outputPath('meeting-screen-share.png') })
+    await guest.getByRole('button', { name: 'Stop screen sharing' }).click()
+    await expect(host.locator('.screen-tile')).toHaveCount(0)
     await host.getByRole('button', { name: 'Mute all participants' }).click()
     await expect(guest.getByRole('button', { name: 'Unmute microphone' })).toBeEnabled()
     await expect(host.locator('audio[data-media]')).toHaveCount(0)
@@ -126,10 +156,17 @@ test('three browsers decode live media and host controls forwarding', async ({ b
     await host.getByRole('button', { name: 'Transfer host', exact: true }).click()
     await host.getByRole('dialog').getByRole('button', { name: 'Transfer host' }).click()
     await expect(guest.getByRole('button', { name: 'End meeting', exact: true })).toBeVisible()
-    await late.context().setOffline(true)
-    await expect(late.getByRole('alert')).toContainText('Connection lost')
-    await late.context().setOffline(false)
+    expect(lateSignaling).toBeDefined()
+    pauseSignaling = true
+    await lateSignaling!.close({ code: 1001 })
+    await expect(late.getByRole('alert')).toContainText(/Connection lost|Unable to connect/)
+    pauseSignaling = false
     await decoded(late, 'Sam Patel')
+    await guest.getByRole('button', { name: 'Participants', exact: true }).click()
+    await guest.getByLabel('Moderate Avery Shah').click()
+    await guest.getByRole('button', { name: 'Remove participant', exact: true }).click()
+    await guest.getByRole('dialog').getByRole('button', { name: 'Remove participant', exact: true }).click()
+    await expect(late.getByText('The host removed you from the meeting.')).toBeVisible()
     await guest.getByRole('button', { name: 'End meeting', exact: true }).click()
     await guest.getByRole('button', { name: 'End for everyone' }).click()
     await expect(host.getByText('The host ended the meeting.')).toBeVisible()

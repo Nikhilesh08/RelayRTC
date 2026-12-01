@@ -24,7 +24,13 @@ jobs:
           else
             npx playwright install chromium
           fi
-          npm run test:browser
+          status=0
+          npm run test:browser || status=$?
+          for count in 5 10 25; do
+            RELAY_LOAD_COUNT="$count" npm run test:browser -- \
+              --grep "controlled media capacity" --output "test-results/load-$count" || status=$?
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
