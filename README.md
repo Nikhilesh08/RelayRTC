@@ -93,8 +93,9 @@ npm test
 npx playwright install --with-deps chromium
 npm run test:browser
 RELAY_LOAD_COUNT=5 npm run test:browser -- --grep "controlled media capacity"
+RELAY_LOAD_COUNT=25 RELAY_LOAD_PUBLISHERS=8 npm run test:browser -- --grep "controlled media capacity"
 ```
 
 The media tests create independent browser contexts with Chromium-generated microphone and camera inputs. Media checks use decoded video frames and progressing remote audio. Browser tests run against the real single-node SFU. The controlled load test checks host video decoding on each guest and samples the live room diagnostics. Refer to `PROJECT_STATUS.md` for observed results and current deployment state.
 
-The room maximum is configurable. The engineering targets are 25 participants, then 50. Selective video limits bandwidth and decoders, while room-wide audio and worker throughput still need measurement. Capacity is specific to the environment, devices and media mix. Multi-router fan-out, cross-node placement, and durable live-role recovery are future scaling work.
+The room maximum is configurable. CI verified rooms of 5 and 10 publishers and a room of 25 participants with 8 publishers. A 25-publisher run timed out on the shared runner. The 50-participant target remains unverified. Selective video limits bandwidth and decoders, while room-wide audio and worker throughput still need measurement. Capacity is specific to the environment, devices and media mix. Multi-router fan-out, cross-node placement, and durable live-role recovery are future scaling work.
