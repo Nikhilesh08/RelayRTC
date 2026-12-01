@@ -1,0 +1,9 @@
+{
+	auto_https disable_redirects
+}
+https://{$PUBLIC_IP} {
+	tls internal
+	@allowed path /socket.io/* /api/health
+	reverse_proxy @allowed 127.0.0.1:3000
+	respond 404
+}

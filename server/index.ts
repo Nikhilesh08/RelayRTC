@@ -1,5 +1,6 @@
 import express from 'express'
 import { createServer } from 'node:http'
+import { Agent } from 'node:https'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import helmet from 'helmet'
@@ -32,6 +33,7 @@ const rooms = config.RELAY_MODE === 'api' ? undefined
 if (config.RELAY_MODE === 'api') {
   const proxy = httpProxy.createProxyServer({
     target: config.SFU_URL, changeOrigin: true, secure: true, ws: true,
+    agent: config.SFU_CA_BASE64 ? new Agent({ ca: Buffer.from(config.SFU_CA_BASE64, 'base64') }) : undefined,
     headers: { 'x-relay-proxy': config.SFU_PROXY_SECRET! },
   })
   proxy.on('error', (_error, _req, res) => {

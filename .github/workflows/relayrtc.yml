@@ -14,15 +14,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Resolve initial npm lockfile
-        run: |
-          if [ ! -f package-lock.json ]; then
-            npm install --package-lock-only --ignore-scripts
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: relayrtc-lockfile
-          path: package-lock.json
       - run: npm ci
       - run: npm run check && npm run build && npm test
       - run: npx playwright install --with-deps chromium

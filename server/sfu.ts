@@ -1,10 +1,10 @@
 import { availableParallelism } from 'node:os'
 import { createWorker } from 'mediasoup'
-import type { Router, RtpCodecCapability, WebRtcServer, Worker } from 'mediasoup/types'
+import type { Router, RouterOptions, WebRtcServer, Worker } from 'mediasoup/types'
 import type { Config } from './config.js'
 import { UserError } from './security.js'
 
-const codecs: RtpCodecCapability[] = [
+const codecs: RouterOptions["mediaCodecs"] = [
   { kind: 'audio', mimeType: 'audio/opus', clockRate: 48000, channels: 2 },
   { kind: 'video', mimeType: 'video/VP8', clockRate: 90000, parameters: { 'x-google-start-bitrate': 450 } },
 ]

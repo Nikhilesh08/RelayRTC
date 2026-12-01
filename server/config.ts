@@ -7,6 +7,7 @@ const schema = z.object({
   MONGODB_URI: z.string().optional(),
   RELAY_MODE: z.enum(['all', 'api', 'sfu']).default('all'),
   SFU_URL: z.url().optional(),
+  SFU_CA_BASE64: z.string().optional(),
   SFU_PROXY_SECRET: z.string().min(32).optional(),
   MEDIA_IP: z.string().default('127.0.0.1'),
   MEDIA_ANNOUNCED_ADDRESS: z.string().optional(),
