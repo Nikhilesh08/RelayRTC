@@ -1,0 +1,45 @@
+name: Verify public RelayRTC deployment
+on:
+  push:
+    branches: [verify/aws-public]
+permissions:
+  contents: read
+jobs:
+  public-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RELAY_TEST_ORIGIN: https://52.64.129.172
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for trusted HTTPS and healthy SFU
+        shell: bash
+        run: |
+          for attempt in $(seq 1 28); do
+            if result=$(curl --fail --silent --show-error --connect-timeout 4 --max-time 7 "$RELAY_TEST_ORIGIN/api/health") &&
+               jq -e '.ok == true and .mode == "all"' <<<"$result"; then
+              printf 'PUBLIC_HEALTH %s\n' "$result"
+              exit 0
+            fi
+            if [ "$attempt" -lt 28 ]; then sleep 7; fi
+          done
+          exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Verify public audio, video, and signaling
+        shell: bash
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROMIUM_PATH="$(command -v google-chrome)"
+          else
+            npx playwright install chromium
+          fi
+          npm run test:browser -- --grep "three browsers decode"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: public-smoke-diagnostics
+          path: test-results/
+          retention-days: 3
