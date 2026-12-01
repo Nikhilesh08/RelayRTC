@@ -1,7 +1,8 @@
 import { defineConfig } from '@playwright/test'
 import { existsSync } from 'node:fs'
 
-const origin = 'http://localhost:3000'
+const localOrigin = 'http://localhost:3000'
+const origin = process.env.RELAY_TEST_ORIGIN ?? localOrigin
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.pw.ts',
@@ -17,7 +18,7 @@ export default defineConfig({
       args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
     },
   },
-  webServer: {
+  webServer: origin === localOrigin ? {
     command: 'npm start',
     url: origin + '/api/health',
     env: {
@@ -26,5 +27,5 @@ export default defineConfig({
       MEDIA_WORKERS: '1', ROOM_CAPACITY: '50', HOST_GRACE_MS: '3000',
     },
     timeout: 30000,
-  },
+  } : undefined,
 })

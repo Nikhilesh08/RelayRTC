@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 export type User = { _id: string; email: string; name: string; hash: string }
 export type Meeting = {
   _id: string; title: string; owner: string; capacity: number
-  createdAt: number; startedAt?: number; endedAt?: number; waiting: boolean; locked: boolean
+  createdAt: number; startedAt?: number; endedAt?: number; waiting: boolean; locked: boolean; banned?: string[]
 }
 export type Attendance = { _id: string; code: string; name: string; userId?: string; joinedAt: number; leftAt?: number }
 export type Audit = { code: string; actor: string; action: string; target?: string; time: number }
@@ -94,7 +94,7 @@ export async function createStore(uri?: string) {
       const people = attendance ? await attendance.aggregate<{ _id: string; count: number }>([
         { $match: { code: { $in: codes } } }, { $group: { _id: '$code', count: { $sum: 1 } } },
       ]).toArray() : undefined
-      return records.map(({ owner, ...record }) => ({
+      return records.map(({ owner, banned: _banned, ...record }) => ({
         ...record,
         host: owner === userId,
         participantCount: people ? people.find(item => item._id === record._id)?.count ?? 0

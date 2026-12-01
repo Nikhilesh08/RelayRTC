@@ -16,8 +16,15 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run check && npm run build && npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
+      - name: Run browser media tests
+        shell: bash
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROMIUM_PATH="$(command -v google-chrome)"
+          else
+            npx playwright install chromium
+          fi
+          npm run test:browser
       - uses: actions/upload-artifact@v4
         if: always()
         with:

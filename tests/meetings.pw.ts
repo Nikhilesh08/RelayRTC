@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 
-const origin = 'http://localhost:3000'
+const origin = process.env.RELAY_TEST_ORIGIN ?? 'http://localhost:3000'
 const headers = { Origin: origin }
 const password = 'a reliable test password'
 async function account(context: BrowserContext) {
@@ -72,9 +72,15 @@ test('three browsers decode live media and host controls forwarding', async ({ b
   const [host, guest, late] = await Promise.all(contexts.map(context => context.newPage()))
   try {
     await account(contexts[0])
+    await host.goto('/meetings')
+    await expect(host.getByRole('heading', { name: 'Meetings', exact: true })).toBeVisible()
+    await host.screenshot({ path: info.outputPath('meetings-dashboard.png') })
     const code = await create(contexts[0], true)
     await join(host, code, 'Sam Patel')
     await expect(host.getByRole('article', { name: 'Sam Patel', exact: true })).toBeVisible()
+    await guest.goto('/join/' + code)
+    await expect(guest.getByLabel('Camera preview')).toBeVisible()
+    await guest.screenshot({ path: info.outputPath('meeting-prejoin.png') })
     await join(guest, code, 'Jordan Lee')
     await expect(guest.getByRole('heading', { name: 'Waiting for the host' })).toBeVisible()
     await host.getByRole('button', { name: 'Participants', exact: true }).click()

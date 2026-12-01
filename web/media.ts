@@ -7,7 +7,7 @@ export type Publication = { id: string; source: Source }
 export type Person = { id: string; name: string; role: Role; connected: boolean; sources: Publication[] }
 export type RoomState = {
   code: string; title: string; startedAt?: number; self: string; role: Role; admitted: boolean;
-  waiting: boolean; locked: boolean; capacity: number; rules: Restrictions; speaker?: string;
+  waiting: boolean; locked: boolean; capacity: number; videoBudget: number; rules: Restrictions; speaker?: string;
   participants: Person[]; lobby: { id: string; name: string }[];
 }
 export type MediaView = { local: Partial<Record<Source, MediaStreamTrack>>; remote: Record<string, MediaStreamTrack>; status: string }

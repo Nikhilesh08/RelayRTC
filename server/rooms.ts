@@ -54,7 +54,7 @@ export async function attachRooms(http: HttpServer, config: Config, store: Store
       const base = {
         code: room.meeting._id, title: room.meeting.title, startedAt: room.meeting.startedAt,
         self: peer.id, role: peer.role, admitted: peer.admitted, locked: room.meeting.locked,
-        waiting: room.meeting.waiting, rules: room.rules, capacity: room.meeting.capacity, speaker: room.speaker,
+        waiting: room.meeting.waiting, rules: room.rules, capacity: room.meeting.capacity, videoBudget: config.MAX_VIDEO_SUBSCRIPTIONS, speaker: room.speaker,
       }
       peer.socket.emit('room:state', peer.admitted ? {
         ...base,
@@ -85,7 +85,7 @@ export async function attachRooms(http: HttpServer, config: Config, store: Store
       const resource = await sfu.allocate()
       try {
         const audio = await resource.router.createAudioLevelObserver({ maxEntries: 1, threshold: -70, interval: 500 })
-        const room: Room = { ...resource, audio, meeting, peers: new Map(), bans: new Set(), rules: initials(), queue: Promise.resolve(), closed: false }
+        const room: Room = { ...resource, audio, meeting, peers: new Map(), bans: new Set(meeting.banned), rules: initials(), queue: Promise.resolve(), closed: false }
         function setSpeaker(id?: string) {
           if (room.speaker === id) return
           room.speaker = id
@@ -323,6 +323,8 @@ export async function attachRooms(http: HttpServer, config: Config, store: Store
         if ((action === 'reject' || action === 'remove') && other) {
           if (action === 'reject' && other.admitted) throw new UserError('This participant has already been admitted.')
           room.bans.add(identity(other.ticket))
+          room.meeting.banned = [...room.bans]
+          await store.saveMeeting(room.meeting)
           other.socket?.emit('room:closed', { reason: action === 'reject' ? 'The host declined your request.' : 'The host removed you from the meeting.' })
           other.socket?.disconnect(true)
           await depart(room, other)
@@ -380,9 +382,11 @@ export async function attachRooms(http: HttpServer, config: Config, store: Store
       let peer = room.peers.get(ticket.sub)
       if (!peer) {
         const isOwner = Boolean(ticket.userId && ticket.userId === room.meeting.owner)
-        const startAsHost = isOwner && ![...room.peers.values()].some(item => item.role === 'host')
+        const hasHost = [...room.peers.values()].some(item => item.role === 'host')
+        const startAsHost = isOwner && !hasHost
         if (!startAsHost && room.meeting.locked) throw new UserError('The host locked this meeting.', 403)
-        if (room.peers.size >= room.meeting.capacity || activePeers >= config.MAX_PEERS) throw new UserError('The meeting or server is full.', 409)
+        const availableSeats = room.meeting.capacity - Number(!hasHost && !startAsHost)
+        if (room.peers.size >= availableSeats || activePeers >= config.MAX_PEERS) throw new UserError('The meeting or server is full.', 409)
         if (ticket.userId && [...room.peers.values()].some(item => item.ticket.userId === ticket.userId)) {
           throw new UserError('This account already has a session in the meeting.', 409)
         }

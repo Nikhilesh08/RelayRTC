@@ -240,6 +240,7 @@ function MeetingRoom({ code, ticket, intent, defaults, home, back }: {
     setSocket(connection)
     function reset() {
       activeEngine.current?.close()
+      desired.current.screen = false
       activeEngine.current = null
       setEngine(null)
       setMediaView(blankMedia)
@@ -323,11 +324,15 @@ function MeetingRoom({ code, ticket, intent, defaults, home, back }: {
     }
     const screen = selectedScreen?.id === state.self ? undefined : selectedScreen?.sources.find(publication => publication.source === 'screen')
     if (screen) selected.set(screen.id, 2)
+    let remainingVideo = state.videoBudget - Number(Boolean(screen))
     const prioritized = [...new Set([pin, speaker, ...visibleIds.split(',')])]
     for (const id of prioritized) {
       if (!id || id === state.self) continue
       const track = state.participants.find(person => person.id === id)?.sources.find(publication => publication.source === 'camera')
-      if (track) selected.set(track.id, id === pin ? 2 : id === speaker ? 1 : 0)
+      if (track && remainingVideo > 0) {
+        selected.set(track.id, id === pin ? 2 : id === speaker ? 1 : 0)
+        remainingVideo--
+      }
     }
     engine.select(selected)
   }, [engine, state, pin, speaker, visibleIds, selectedScreen])
