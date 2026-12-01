@@ -1,0 +1,17 @@
+# Supply this configuration only when relay connectivity is needed.
+# Add listening-ip, relay-ip and external-ip for the actual host.
+listening-port=3478
+min-port=49160
+max-port=49200
+fingerprint
+use-auth-secret
+static-auth-secret=REPLACE_WITH_THE_SERVER_TURN_SECRET
+realm=relayrtc
+no-loopback-peers
+no-multicast-peers
+user-quota=8
+total-quota=80
+max-bps=2000000
+# This template serves turn: over UDP/TCP. A separate certificate is required for turns:.
+no-tls
+no-dtls

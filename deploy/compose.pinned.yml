@@ -1,0 +1,5 @@
+services:
+  caddy:
+    volumes:
+      - ./Caddyfile.pinned:/etc/caddy/Caddyfile:ro
+      - /etc/relayrtc/tls:/run/relayrtc:ro

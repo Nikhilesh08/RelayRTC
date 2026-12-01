@@ -1,0 +1,40 @@
+name: RelayRTC
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check && npm run build && npm test
+      - name: Run browser media tests
+        shell: bash
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROMIUM_PATH="$(command -v google-chrome)"
+          else
+            npx playwright install chromium
+          fi
+          status=0
+          npm run test:browser || status=$?
+          for count in 5 10 25; do
+            publishers="$count"
+            if [ "$count" -eq 25 ]; then publishers=8; fi
+            RELAY_LOAD_COUNT="$count" RELAY_LOAD_PUBLISHERS="$publishers" npm run test:browser -- \
+              --grep "controlled media capacity" --output "test-results/load-$count" || status=$?
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relayrtc-browser-evidence
+          path: test-results/
