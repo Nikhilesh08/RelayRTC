@@ -3,6 +3,9 @@ services:
   relayrtc:
     build:
       context: ..
+      args:
+        # Official mediasoup 3.32.2 Linux x64 kernel 6 release asset.
+        MEDIASOUP_LINUX_X64_KERNEL6_SHA256: "5b5044ad4515e1979078549b482f70030a702d3876d1fc1eea5d2f0c1f4f3881"
     env_file: /etc/relayrtc/aws.env
     network_mode: host
     restart: unless-stopped

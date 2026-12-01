@@ -87,6 +87,8 @@ sudo PUBLIC_IP=<elastic-ip> ./deploy/install-aws.sh
 
 The installer accepts the Atlas SRV connection URI through a hidden prompt and generates the JWT secret on the instance. It keeps both in the root-only `/etc/relayrtc/aws.env` file. Reruns reuse that file and signing key. If you need to rotate the database password, update that private file and rerun the installer.
 
+The AWS build verifies the prebuilt mediasoup worker against its upstream SHA-256 digest. Update the digest in `deploy/compose.aws.yml` when upgrading the locked mediasoup version.
+
 Caddy obtains and renews a public certificate for the Elastic IP with the Let's Encrypt short-lived profile and TLS-ALPN on TCP 443. Certificate data stays in its Docker volume. The installer checks the trusted HTTPS health endpoint before printing the app link. Verify a browser meeting across separate networks before treating the deployment as live. Use `deploy/coturn.conf.example` if TURN relay is required.
 
 Indicative Sydney monthly AWS list-price estimate at 730 hours is $19.27 compute, $1.92 for 20 GiB gp3, and $3.65 for one public IPv4, about **$24.84 before data transfer**, credits, and applicable taxes. Standard CPU credit mode avoids surplus T3 CPU credit fees. Network use depends on room sizes, bitrate, and call duration. Check current credit balance, usage, and regional pricing separately.
