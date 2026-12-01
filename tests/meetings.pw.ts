@@ -1,0 +1,153 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+
+const origin = 'http://localhost:3000'
+const headers = { Origin: origin }
+const password = 'a reliable test password'
+async function account(context: BrowserContext) {
+  const email = randomUUID() + '@relayrtc.test'
+  const response = await context.request.post('/api/register', {
+    headers, data: { name: 'Sam Patel', email, password },
+  })
+  expect(response.status()).toBe(201)
+  return email
+}
+async function create(context: BrowserContext, waiting: boolean, capacity = 10) {
+  const result = await context.request.post('/api/meetings', {
+    headers, data: { title: 'Project sync', waiting, capacity },
+  })
+  expect(result.status()).toBe(201)
+  return (await result.json()).code as string
+}
+async function join(page: Page, code: string, name: string, camera = true) {
+  await page.goto('/join/' + code)
+  await page.getByLabel('Display name').fill(name)
+  if (camera) {
+    await page.getByRole('button', { name: 'Turn camera on' }).click()
+    await expect(page.getByLabel('Camera preview').locator('video')).toBeVisible()
+    await page.getByRole('button', { name: 'Turn microphone on' }).click()
+  }
+  await page.getByRole('button', { name: 'Join meeting' }).click()
+}
+async function decoded(page: Page, name: string) {
+  const video = page.getByRole('article', { name, exact: true }).locator('video')
+  await expect.poll(async () => video.evaluate(element => {
+    const media = element as HTMLVideoElement
+    return { active: media.videoWidth > 0 && media.currentTime > 0, frames: media.getVideoPlaybackQuality().totalVideoFrames }
+  }).catch(() => ({ active: false, frames: 0 }))).toMatchObject({ active: true })
+  return video.evaluate(element => (element as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames)
+}
+async function audioFlows(page: Page, count: number) {
+  await expect.poll(() => page.locator('audio[data-media]').evaluateAll(elements =>
+    elements.filter(element => (element as HTMLAudioElement).currentTime > 0).length)).toBe(count)
+}
+
+test('account, meeting validation, isolated roster and logout', async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: origin })
+  const outsider = await browser.newContext({ baseURL: origin })
+  try {
+    const email = await account(context)
+    expect((await outsider.request.post('/api/login', { headers, data: { email, password: 'wrong password' } })).status()).toBe(401)
+    expect((await outsider.request.post('/api/meetings', { headers, data: { title: 'Unauthorized' } })).status()).toBe(401)
+    expect((await outsider.request.get('/api/meetings/ffffffffffff')).status()).toBe(404)
+    const code = await create(context, false)
+    const otherCode = await create(context, false)
+    const first = await context.newPage()
+    const second = await context.newPage()
+    await join(first, code, 'First room', false)
+    await join(second, otherCode, 'Second room', false)
+    await expect(first.getByRole('article', { name: 'First room', exact: true })).toBeVisible()
+    await expect(second.getByRole('article', { name: 'Second room', exact: true })).toBeVisible()
+    await expect(first.getByRole('article', { name: 'Second room', exact: true })).toHaveCount(0)
+    const cookie = (await context.cookies()).find(value => value.name === 'relay_session')!
+    expect((await context.request.post('/api/logout', { headers, data: {} })).status()).toBe(204)
+    await outsider.addCookies([cookie])
+    expect((await outsider.request.get('/api/me')).status()).toBe(401)
+  } finally { await Promise.all([context.close(), outsider.close()]) }
+})
+
+test('three browsers decode live media and host controls forwarding', async ({ browser }, info) => {
+  const start = Date.now()
+  const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext({ baseURL: origin })))
+  const [host, guest, late] = await Promise.all(contexts.map(context => context.newPage()))
+  try {
+    await account(contexts[0])
+    const code = await create(contexts[0], true)
+    await join(host, code, 'Sam Patel')
+    await expect(host.getByRole('article', { name: 'Sam Patel', exact: true })).toBeVisible()
+    await join(guest, code, 'Jordan Lee')
+    await expect(guest.getByRole('heading', { name: 'Waiting for the host' })).toBeVisible()
+    await host.getByRole('button', { name: 'Participants', exact: true }).click()
+    await host.getByRole('button', { name: 'Admit Jordan Lee' }).click()
+    await join(late, code, 'Avery Shah')
+    await host.getByRole('button', { name: 'Admit Avery Shah' }).click()
+    const frames = await Promise.all([
+      decoded(host, 'Jordan Lee'), decoded(host, 'Avery Shah'),
+      decoded(guest, 'Sam Patel'), decoded(guest, 'Avery Shah'),
+      decoded(late, 'Sam Patel'), decoded(late, 'Jordan Lee'),
+    ])
+    await Promise.all([audioFlows(host, 2), audioFlows(guest, 2), audioFlows(late, 2)])
+    await info.attach('three-browser-media.json', {
+      body: JSON.stringify({ participants: 3, frames, durationMs: Date.now() - start, directedAudioStreams: 6 }),
+      contentType: 'application/json',
+    })
+    await host.getByRole('button', { name: 'Mute all participants' }).click()
+    await expect(guest.getByRole('button', { name: 'Unmute microphone' })).toBeEnabled()
+    await expect(host.locator('audio[data-media]')).toHaveCount(0)
+    await host.getByLabel('Prevent self-unmute').check()
+    await expect(guest.getByRole('button', { name: 'Unmute microphone' })).toBeDisabled()
+    await host.getByLabel('Prevent self-unmute').uncheck()
+    await guest.getByRole('button', { name: 'Unmute microphone' }).click()
+    await audioFlows(host, 1)
+    await host.getByRole('button', { name: 'Connection diagnostics', exact: true }).click()
+    await expect(host.getByRole('heading', { name: 'Room totals' })).toBeVisible()
+    await host.getByRole('button', { name: 'Close panel' }).click()
+    await host.screenshot({ path: info.outputPath('meeting-desktop.png') })
+    await guest.setViewportSize({ width: 390, height: 844 })
+    await guest.screenshot({ path: info.outputPath('meeting-mobile.png') })
+    expect(await guest.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390)
+    await host.getByRole('button', { name: 'Participants', exact: true }).click()
+    await host.getByLabel('Moderate Jordan Lee').click()
+    await host.getByRole('button', { name: 'Make co-host' }).click()
+    await expect(host.getByText('Co-host', { exact: true })).toBeVisible()
+    await host.getByRole('button', { name: 'Transfer host', exact: true }).click()
+    await host.getByRole('dialog').getByRole('button', { name: 'Transfer host' }).click()
+    await expect(guest.getByRole('button', { name: 'End meeting', exact: true })).toBeVisible()
+    await late.context().setOffline(true)
+    await expect(late.getByRole('alert')).toContainText('Connection lost')
+    await late.context().setOffline(false)
+    await decoded(late, 'Sam Patel')
+    await guest.getByRole('button', { name: 'End meeting', exact: true }).click()
+    await guest.getByRole('button', { name: 'End for everyone' }).click()
+    await expect(host.getByText('The host ended the meeting.')).toBeVisible()
+  } finally { await Promise.all(contexts.map(context => context.close())) }
+})
+
+const loadCount = Number(process.env.RELAY_LOAD_COUNT ?? '0')
+test('controlled media capacity run', async ({ browser }, info) => {
+  test.skip(!loadCount, 'Set RELAY_LOAD_COUNT to run controlled browser load.')
+  const contexts: BrowserContext[] = []
+  const pages: Page[] = []
+  const start = Date.now()
+  try {
+    for (let index = 0; index < loadCount; index++) {
+      const context = await browser.newContext({ baseURL: origin, viewport: { width: 960, height: 720 } })
+      contexts.push(context)
+      pages.push(await context.newPage())
+    }
+    await account(contexts[0])
+    const code = await create(contexts[0], false, loadCount)
+    await join(pages[0], code, 'Load host')
+    await expect(pages[0].getByRole('article', { name: 'Load host', exact: true })).toBeVisible()
+    for (let index = 1; index < loadCount; index++) {
+      await join(pages[index], code, 'Load guest ' + index)
+      await decoded(pages[index], 'Load host')
+    }
+    await pages[0].getByRole('button', { name: 'Connection diagnostics', exact: true }).click()
+    await expect(pages[0].getByText('participants', { exact: true })).toBeVisible()
+    await expect.poll(() => pages[0].locator('dt').filter({ hasText: /^participants$/ }).locator('..').locator('dd').textContent()).toBe(String(loadCount))
+    const metrics = await pages[0].locator('.diagnostics dl').allTextContents()
+    console.info('RELAY_LOAD', JSON.stringify({ browsers: loadCount, metrics, durationMs: Date.now() - start }))
+    await info.attach('capacity.json', { body: JSON.stringify({ browsers: loadCount, metrics, durationMs: Date.now() - start }), contentType: 'application/json' })
+  } finally { await Promise.all(contexts.map(context => context.close())) }
+})
