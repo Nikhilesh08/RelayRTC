@@ -2,6 +2,7 @@ import { z } from 'zod'
 const integer = (min: number, max: number, fallback: number) => z.coerce.number().int().min(min).max(max).default(fallback)
 const schema = z.object({
   PORT: integer(1, 65535, 3000),
+  HTTP_BIND_ADDRESS: z.string().min(1).default('0.0.0.0'),
   APP_ORIGIN: z.url().default('http://localhost:3000'),
   JWT_SECRET: z.string().min(32),
   MONGODB_URI: z.string().optional(),

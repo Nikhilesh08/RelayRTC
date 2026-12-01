@@ -7,25 +7,22 @@ RelayRTC is a self-hosted SFU video conferencing project. One-to-one and group c
 ```mermaid
 flowchart LR
   Browser["Browser"]
-  Render["Render web and API"]
-  EC2["EC2 signaling and mediasoup"]
+  EC2["EC2 web app, API, signaling, and mediasoup"]
   DB["MongoDB Atlas"]
-  Browser -->|HTTPS and WSS| Render
-  Render -->|TLS WebSocket proxy| EC2
+  Browser -->|HTTPS and WSS| EC2
   Browser <-->|ICE and DTLS-SRTP| EC2
-  Render -->|Accounts and meetings| DB
-  EC2 -->|Attendance and moderation| DB
+  EC2 -->|Accounts, meetings, and moderation| DB
 ```
 
-Render serves the React app and account/meeting API. The WebSocket proxy forwards signaling to EC2 over verified TLS. Media flows over WebRTC directly between each browser and the EC2 SFU. Each room owns a router. The server allocates new rooms to the worker with the lightest room and peer load and assigns each worker one UDP/TCP listener. Workers remain single-node. Existing rooms fit within a single router and worker.
+In the single-host deployment, Caddy terminates HTTPS and proxies requests and WebSocket signaling to the app on the loopback interface. Media flows over WebRTC directly between each browser and mediasoup. Each room owns a router. The server allocates new rooms to the worker with the lightest room and peer load and assigns each worker one UDP/TCP listener.
 
 ```mermaid
 sequenceDiagram
   participant B as Browser
-  participant A as Render API
-  participant S as EC2 SFU
+  participant A as RelayRTC API
+  participant S as RelayRTC SFU
   B->>A: Request scoped meeting ticket
-  B->>S: Authenticate over proxied Socket.IO
+  B->>S: Authenticate over Socket.IO
   S-->>B: Wait for host admission, or return room state
   B->>S: Get capabilities and create transports
   B->>S: Send DTLS parameters and announce producer
@@ -62,11 +59,12 @@ Replace the example JWT secret with a random value. Open http://localhost:3000. 
 
 | Variable | Purpose |
 | --- | --- |
-| `RELAY_MODE` | `all` runs locally, `api` serves Render, and `sfu` runs the EC2 media node |
+| `RELAY_MODE` | `all` serves the web app, API, and SFU together. `api` and `sfu` support split installations |
+| `HTTP_BIND_ADDRESS` | Address for the Node HTTP and WebSocket listener |
 | `APP_ORIGIN` | Exact browser origin, shared by API and SFU |
-| `MONGODB_URI`, `JWT_SECRET` | Production database and JWT key shared by API and SFU |
+| `MONGODB_URI`, `JWT_SECRET` | Production Atlas connection URI and server signing key |
 | `SFU_URL`, `SFU_CA_BASE64` | HTTPS media signaling address and optional pinned private CA |
-| `SFU_PROXY_SECRET` | Separate shared credential for Render-to-SFU upgrades |
+| `SFU_PROXY_SECRET` | Shared credential for API-to-SFU upgrades in split installations |
 | `MEDIA_IP`, `MEDIA_ANNOUNCED_ADDRESS` | Bind address and public ICE address |
 | `MEDIA_PORT`, `MEDIA_WORKERS` | First UDP/TCP media port and worker count |
 | `ROOM_CAPACITY`, `MAX_ROOMS`, `MAX_PEERS` | Limits on room size and total concurrent demand |
@@ -74,17 +72,26 @@ Replace the example JWT secret with a random value. Open http://localhost:3000. 
 | `TURN_URL`, `TURN_SECRET` | Optional coturn endpoint and shared time-limited credential secret |
 | `TRUST_PROXY` | Number of explicitly trusted proxy hops |
 
-## Deployment
+## Deploy on one AWS EC2 instance
 
-Use a Sydney Ubuntu EC2 t3.small, 20 GiB gp3 storage, and a dedicated security group. Forward UDP/TCP 41000–41001 to the SFU and allow TLS port 443 for the signaling proxy. Keep port 3000 private at the security group. Use an authorized administrative session to configure the instance. If coturn is required, use `deploy/coturn.conf.example` as a template and authorize the configured TURN and relay ports.
+1. Use an Ubuntu 24.04 EC2 t3.small in Sydney, standard CPU credits, and an encrypted 20 GiB gp3 root volume. Enable IMDSv2 and associate the RelayRTC Elastic IP.
+2. Allow TCP 443 for the web app and WebSocket signaling. Allow UDP/TCP 41000–41001 for WebRTC. Use an authorized admin connection, and limit administrative ingress separately from the public service ports.
+3. In Atlas, allow only the EC2 Elastic IP for this deployment. Use the existing database user scoped to the `relayrtc` database.
+4. Check out the `deploy/aws-ec2` branch and run the installer on the instance.
 
-Prepare an SFU environment file on EC2 with restrictive permissions. Set `RELAY_MODE=sfu`, `NODE_ENV=production`, `MEDIA_IP=0.0.0.0`, and `MEDIA_ANNOUNCED_ADDRESS` to the static public IPv4 address. Run `sudo PUBLIC_IP=<EC2 IPv4> ./deploy/install-ec2.sh /path/to/sfu.env` from the repository. The installer creates the signaling TLS key on EC2, starts Caddy and the SFU, and checks the HTTPS certificate and health endpoint. The signing CA key is discarded after issuing the server certificate. Read the public CA certificate from `/etc/relayrtc/tls/ca.pem` and base64-encode it for Render's `SFU_CA_BASE64`. Set `SFU_URL` to the HTTPS IP. When replacing the certificate and CA, update the Render pin as part of the change.
+```sh
+git clone --branch deploy/aws-ec2 https://github.com/Nikhilesh08/RelayRTC.git
+cd RelayRTC
+sudo PUBLIC_IP=<elastic-ip> ./deploy/install-aws.sh
+```
 
-On Render use a free Node web service with `npm ci && npm run build` and `npm start`. Set `RELAY_MODE=api`, `NODE_ENV=production`, and `TRUST_PROXY=1`. Set `MEDIASOUP_WORKER_BIN=/nonexistent/disabled-on-render` to skip the media-worker installation on the API host. The API health endpoint returns 200 after it can reach the SFU over the verified TLS connection. The free service can cold start. Set MongoDB Atlas network access to the EC2 address and the Render service's published outbound CIDRs. Use an Atlas database user restricted to the RelayRTC database.
+The installer accepts the Atlas SRV connection URI through a hidden prompt and generates the JWT secret on the instance. It keeps both in the root-only `/etc/relayrtc/aws.env` file. Reruns reuse that file and signing key. If you need to rotate the database password, update that private file and rerun the installer.
+
+Caddy obtains and renews a public certificate for the Elastic IP with the Let's Encrypt short-lived profile and TLS-ALPN on TCP 443. Certificate data stays in its Docker volume. The installer checks the trusted HTTPS health endpoint before printing the app link. Verify a browser meeting across separate networks before treating the deployment as live. Use `deploy/coturn.conf.example` if TURN relay is required.
 
 Indicative Sydney monthly AWS list-price estimate at 730 hours is $19.27 compute, $1.92 for 20 GiB gp3, and $3.65 for one public IPv4, about **$24.84 before data transfer**, credits, and applicable taxes. Standard CPU credit mode avoids surplus T3 CPU credit fees. Network use depends on room sizes, bitrate, and call duration. Check current credit balance, usage, and regional pricing separately.
 
-To stop ongoing EC2 usage, stop or terminate the RelayRTC instance. A stopped instance can retain its root storage, and a reserved IPv4 can continue accruing fees. To fully remove RelayRTC, terminate its instance, release any RelayRTC Elastic IP, delete its security group and dedicated deployment configuration, then delete its Render service and its isolated Atlas resources if the data is no longer needed.
+Stopping an instance can leave root storage and its reserved IPv4 accruing charges. When retiring the deployment, terminate the instance, release the Elastic IP, and remove the dedicated security group if you no longer need it.
 
 ## Verification and scale
 

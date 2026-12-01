@@ -185,7 +185,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
     res.status(500).json({ error: 'Request failed. Please try again.' })
   }
 })
-server.listen(config.PORT, '0.0.0.0', () => console.info('RelayRTC ready', config.RELAY_MODE, config.PORT))
+server.listen(config.PORT, config.HTTP_BIND_ADDRESS, () => console.info('RelayRTC ready', config.RELAY_MODE, config.PORT))
 function stop() {
   rooms?.close()
   server.close(() => { void store.close().finally(() => process.exit(0)) })

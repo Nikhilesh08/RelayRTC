@@ -1,0 +1,31 @@
+name: relayrtc-aws
+services:
+  relayrtc:
+    build:
+      context: ..
+    env_file: /etc/relayrtc/aws.env
+    network_mode: host
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  caddy:
+    image: caddy:2.11-alpine
+    network_mode: host
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:?Supply the RelayRTC Elastic IP}
+    volumes:
+      - ./Caddyfile.aws:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

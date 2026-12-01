@@ -18,8 +18,8 @@ The controlled runs used one mediasoup worker on a GitHub-hosted runner. Each gu
 
 The 25-person run passed with 17 receive-only guests. The host reported 2 FPS on its sampled incoming video stream. The 25-publisher run timed out waiting for a guest to decode the host's video. The default room capacity remains 10. The 50-person target requires a separate capacity run. These measurements use simulated media and loopback networking. Public WebRTC and TURN performance remain unverified.
 
-## Deployment
+## AWS deployment
 
-- The free Render service builds after skipping the native media worker. The update could not bring the service live. The isolated Atlas cluster, Sydney security group, and reserved Elastic IP are in place. There is no running RelayRTC EC2 instance.
-- Deployment needs access to the scoped Atlas runtime credential and the Render outbound CIDRs. Automatic review declined creation of a second Atlas read/write user. The EC2 installer generates its TLS private key on the instance and supplies the public certificate for Render to pin.
-- Once the deployment configuration is available, verify database connectivity, confirm HTTPS and WSS health, then call across independent networks and validate TURN where needed.
+- The `deploy/aws-ec2` branch runs the web app, API, and mediasoup on one Sydney EC2 host. It uses the existing Atlas project.
+- The dedicated security group permits TCP 443 and UDP/TCP 41000–41001. Atlas already allowlists the reserved RelayRTC Elastic IP.
+- The installer generates its signing key on EC2 and accepts the existing Atlas URI through a masked prompt. The EC2 instance has yet to be launched. Trusted public HTTPS and media across independent networks still need a live check.
