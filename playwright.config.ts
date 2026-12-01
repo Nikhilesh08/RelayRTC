@@ -1,5 +1,4 @@
 import { defineConfig } from '@playwright/test'
-import { existsSync } from 'node:fs'
 
 const localOrigin = 'http://localhost:3000'
 const origin = process.env.RELAY_TEST_ORIGIN ?? localOrigin
@@ -14,7 +13,7 @@ export default defineConfig({
     baseURL: origin,
     trace: 'retain-on-failure',
     launchOptions: {
-      executablePath: process.env.CHROMIUM_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+      executablePath: process.env.CHROMIUM_PATH,
       args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
     },
   },

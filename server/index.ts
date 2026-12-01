@@ -1,6 +1,6 @@
 import express from 'express'
 import { createServer } from 'node:http'
-import { Agent } from 'node:https'
+import { Agent, get as httpsGet } from 'node:https'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import helmet from 'helmet'
@@ -30,10 +30,12 @@ const server = createServer(app)
 const rooms = config.RELAY_MODE === 'api' ? undefined
   : await (await import('./rooms.js')).attachRooms(server, config, store, auth)
 
+const sfuAgent = config.SFU_CA_BASE64 ? new Agent({ ca: Buffer.from(config.SFU_CA_BASE64, 'base64') }) : undefined
+
 if (config.RELAY_MODE === 'api') {
   const proxy = httpProxy.createProxyServer({
     target: config.SFU_URL, changeOrigin: true, secure: true, ws: true,
-    agent: config.SFU_CA_BASE64 ? new Agent({ ca: Buffer.from(config.SFU_CA_BASE64, 'base64') }) : undefined,
+    agent: sfuAgent,
     headers: { 'x-relay-proxy': config.SFU_PROXY_SECRET! },
   })
   proxy.on('error', (_error, _req, res) => {
@@ -52,8 +54,22 @@ if (config.RELAY_MODE === 'api') {
     proxy.ws(req, socket, head)
   })
 }
-app.get('/api/health', (_req, res) => {
-  const ok = rooms?.healthy ?? true
+function checkSfu(url: URL) {
+  return new Promise<boolean>(resolve => {
+    const request = httpsGet(url, { agent: sfuAgent }, response => {
+      response.resume()
+      resolve(response.statusCode === 200)
+    })
+    const timeout = setTimeout(() => request.destroy(), 2500)
+    request.once('close', () => clearTimeout(timeout))
+    request.once('error', () => resolve(false))
+  })
+}
+
+app.get('/api/health', async (_req, res) => {
+  const ok = config.RELAY_MODE === 'api'
+    ? await checkSfu(new URL('/api/health', config.SFU_URL!))
+    : rooms?.healthy === true
   res.status(ok ? 200 : 503).json({ ok, mode: config.RELAY_MODE })
 })
 
@@ -70,7 +86,8 @@ const setupLimiter = (limit: number) => rateLimit({
   windowMs: 60_000, limit, standardHeaders: 'draft-8', legacyHeaders: false,
   message: { error: 'Too many requests. Try again in a minute.' },
 })
-const mediaTickets = setupLimiter(20)
+const meetingLookups = setupLimiter(60)
+const mediaTickets = setupLimiter(60)
 const authLimiter = setupLimiter(15)
 const registration = z.object({ email: emailSchema, password: passwordSchema, name: nameSchema })
 const login = registration.omit({ name: true })
@@ -128,7 +145,7 @@ if (config.RELAY_MODE !== 'sfu') {
     await store.addMeeting({ ...options, _id: code, owner: account.sub, createdAt: Date.now(), locked: false })
     res.status(201).json({ code, invite: config.APP_ORIGIN + '/join/' + code })
   })
-  app.get('/api/meetings/:code', mediaTickets, async (req, res) => {
+  app.get('/api/meetings/:code', meetingLookups, async (req, res) => {
     const code = codeSchema.parse(req.params.code)
     const meeting = await store.getMeeting(code)
     if (!meeting || meeting.endedAt) throw new UserError('Meeting has ended or does not exist.', 404)

@@ -85,6 +85,10 @@ test('three browsers decode live media and host controls forwarding', async ({ b
     await expect(guest.getByRole('heading', { name: 'Waiting for the host' })).toBeVisible()
     await host.getByRole('button', { name: 'Participants', exact: true }).click()
     await host.getByRole('button', { name: 'Admit Jordan Lee' }).click()
+    await Promise.all([
+      decoded(host, 'Jordan Lee'), decoded(guest, 'Sam Patel'),
+      audioFlows(host, 1), audioFlows(guest, 1),
+    ])
     await join(late, code, 'Avery Shah')
     await host.getByRole('button', { name: 'Admit Avery Shah' }).click()
     const frames = await Promise.all([
@@ -100,9 +104,12 @@ test('three browsers decode live media and host controls forwarding', async ({ b
     await host.getByRole('button', { name: 'Mute all participants' }).click()
     await expect(guest.getByRole('button', { name: 'Unmute microphone' })).toBeEnabled()
     await expect(host.locator('audio[data-media]')).toHaveCount(0)
-    await host.getByLabel('Prevent self-unmute').check()
+    const restrictMic = host.getByLabel('Prevent self-unmute')
+    await restrictMic.click()
+    await expect(restrictMic).toBeChecked()
     await expect(guest.getByRole('button', { name: 'Unmute microphone' })).toBeDisabled()
-    await host.getByLabel('Prevent self-unmute').uncheck()
+    await restrictMic.click()
+    await expect(restrictMic).not.toBeChecked()
     await guest.getByRole('button', { name: 'Unmute microphone' }).click()
     await audioFlows(host, 1)
     await host.getByRole('button', { name: 'Connection diagnostics', exact: true }).click()
@@ -135,6 +142,7 @@ test('controlled media capacity run', async ({ browser }, info) => {
   const contexts: BrowserContext[] = []
   const pages: Page[] = []
   const start = Date.now()
+  const joinTimesMs: number[] = []
   try {
     for (let index = 0; index < loadCount; index++) {
       const context = await browser.newContext({ baseURL: origin, viewport: { width: 960, height: 720 } })
@@ -146,14 +154,24 @@ test('controlled media capacity run', async ({ browser }, info) => {
     await join(pages[0], code, 'Load host')
     await expect(pages[0].getByRole('article', { name: 'Load host', exact: true })).toBeVisible()
     for (let index = 1; index < loadCount; index++) {
+      const beforeJoin = Date.now()
       await join(pages[index], code, 'Load guest ' + index)
       await decoded(pages[index], 'Load host')
+      joinTimesMs.push(Date.now() - beforeJoin)
     }
     await pages[0].getByRole('button', { name: 'Connection diagnostics', exact: true }).click()
     await expect(pages[0].getByText('participants', { exact: true })).toBeVisible()
     await expect.poll(() => pages[0].locator('dt').filter({ hasText: /^participants$/ }).locator('..').locator('dd').textContent()).toBe(String(loadCount))
-    const metrics = await pages[0].locator('.diagnostics dl').allTextContents()
-    console.info('RELAY_LOAD', JSON.stringify({ browsers: loadCount, metrics, durationMs: Date.now() - start }))
-    await info.attach('capacity.json', { body: JSON.stringify({ browsers: loadCount, metrics, durationMs: Date.now() - start }), contentType: 'application/json' })
+    const diagnostics = pages[0].locator('.diagnostics dl')
+    const receiveBitrate = diagnostics.locator('dt').filter({ hasText: /^Download$/ }).locator('..').locator('dd')
+    await expect.poll(async () => Number.parseInt(await receiveBitrate.textContent() ?? '', 10)).toBeGreaterThan(0)
+    const metrics = await diagnostics.locator('dt').evaluateAll(entries =>
+      Object.fromEntries(entries.map(term => [term.textContent, term.nextElementSibling?.textContent])))
+    const evidence = { browsers: loadCount, metrics, joinTimesMs, durationMs: Date.now() - start }
+    console.info('RELAY_LOAD', JSON.stringify(evidence))
+    await info.attach('capacity.json', { body: JSON.stringify(evidence), contentType: 'application/json' })
+    await Promise.all(contexts.slice(1).map(context => context.close()))
+    await expect.poll(() => diagnostics.locator('dt').filter({ hasText: /^participants$/ }).locator('..').locator('dd').textContent()).toBe('1')
+    await expect.poll(() => diagnostics.locator('dt').filter({ hasText: /^consumers$/ }).locator('..').locator('dd').textContent()).toBe('0')
   } finally { await Promise.all(contexts.map(context => context.close())) }
 })
