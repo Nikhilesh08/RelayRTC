@@ -29,6 +29,25 @@ collapse_atlas_paste() {
   printf '%s' "$first"
 }
 
+atlas_uri_is_malformed() {
+  local uri="$1" image=relayrtc-aws-relayrtc:latest
+  if [[ "$uri" != mongodb+srv://* || "$uri" == *"'"* || "$uri" == *[$'\r\t\n ']* || "$uri" == *'<db_password>'* ]]; then
+    return 0
+  fi
+
+  # On a rerun, use the app image's MongoDB driver to validate syntax without connecting.
+  docker image inspect "$image" >/dev/null 2>&1 || return 1
+  if printf '%s' "$uri" | docker run --rm --network none -i --entrypoint node "$image" -e '
+    const { MongoClient } = require("mongodb")
+    const uri = require("node:fs").readFileSync(0, "utf8")
+    try { new MongoClient(uri) } catch { process.exit(42) }
+  ' >/dev/null 2>&1; then
+    return 1
+  else
+    [[ "$?" -eq 42 ]]
+  fi
+}
+
 atlas_uri=
 replace_atlas_uri=false
 if [[ -f "$env_file" ]]; then
@@ -37,19 +56,22 @@ if [[ -f "$env_file" ]]; then
     printf 'Update APP_ORIGIN and MEDIA_ANNOUNCED_ADDRESS in %s for this Elastic IP.\n' "$env_file" >&2
     exit 1
   fi
-  if grep -Eq '^MONGODB_URI=.*mongodb[+]srv://.*mongodb[+]srv://' "$env_file"; then
+  saved_uri="$(sed -n '/^MONGODB_URI=/{s/^MONGODB_URI=//;p;q;}' "$env_file")"
+  saved_uri="${saved_uri#\'}"
+  saved_uri="${saved_uri%\'}"
+  if [[ "$saved_uri" == mongodb+srv://*mongodb+srv://* ]]; then
     replace_atlas_uri=true
-    saved_uri="$(grep -m 1 '^MONGODB_URI=' "$env_file")"
-    saved_uri="${saved_uri#MONGODB_URI=}"
-    saved_uri="${saved_uri#\'}"
-    saved_uri="${saved_uri%\'}"
-    if atlas_uri="$(collapse_atlas_paste "$saved_uri")"; then
+    if atlas_uri="$(collapse_atlas_paste "$saved_uri")" && ! atlas_uri_is_malformed "$atlas_uri"; then
       printf 'Recovered one copy of the saved Atlas URI.\n'
     else
-      printf 'The saved Atlas URI contains different entries. Enter one URI to replace it.\n'
+      atlas_uri=
+      printf 'The saved Atlas URI is malformed. Enter one URI to replace it.\n'
     fi
-    unset saved_uri
+  elif atlas_uri_is_malformed "$saved_uri"; then
+    replace_atlas_uri=true
+    printf 'The saved Atlas URI is malformed. Enter one URI to replace it.\n'
   fi
+  unset saved_uri
 fi
 
 if [[ ! -f "$env_file" ]] || "$replace_atlas_uri"; then
@@ -67,8 +89,8 @@ if [[ ! -f "$env_file" ]] || "$replace_atlas_uri"; then
       printf 'Detected two identical copies and used one.\n'
     fi
   fi
-  if [[ "$atlas_uri" != mongodb+srv://* || "$atlas_uri" == *"'"* || "$atlas_uri" == *[$'\r\t\n ']* ]]; then
-    printf 'Use an Atlas SRV connection URI with URL-encoded credentials.\n' >&2
+  if atlas_uri_is_malformed "$atlas_uri"; then
+    printf 'The Atlas URI is malformed. Use the Drivers URI with the database password URL-encoded.\n' >&2
     exit 1
   fi
 
