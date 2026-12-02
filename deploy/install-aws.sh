@@ -20,6 +20,16 @@ env_dir=/etc/relayrtc
 env_file="$env_dir/aws.env"
 install -d -m 0700 "$env_dir"
 
+collapse_atlas_paste() {
+  local uri="$1" remainder first
+  [[ "$uri" == mongodb+srv://*mongodb+srv://* ]] || return 1
+  remainder="${uri#mongodb+srv://}"
+  first="mongodb+srv://${remainder%%mongodb+srv://*}"
+  [[ "$uri" == "$first$first" ]] || return 1
+  printf '%s' "$first"
+}
+
+atlas_uri=
 replace_atlas_uri=false
 if [[ -f "$env_file" ]]; then
   if ! grep -Fxq "APP_ORIGIN=https://$PUBLIC_IP" "$env_file" ||
@@ -29,19 +39,33 @@ if [[ -f "$env_file" ]]; then
   fi
   if grep -Eq '^MONGODB_URI=.*mongodb[+]srv://.*mongodb[+]srv://' "$env_file"; then
     replace_atlas_uri=true
-    printf 'The saved Atlas URI contains two copies. Paste one URI to replace it.\n'
+    saved_uri="$(grep -m 1 '^MONGODB_URI=' "$env_file")"
+    saved_uri="${saved_uri#MONGODB_URI=}"
+    saved_uri="${saved_uri#\'}"
+    saved_uri="${saved_uri%\'}"
+    if atlas_uri="$(collapse_atlas_paste "$saved_uri")"; then
+      printf 'Recovered one copy of the saved Atlas URI.\n'
+    else
+      printf 'The saved Atlas URI contains different entries. Enter one URI to replace it.\n'
+    fi
+    unset saved_uri
   fi
 fi
 
 if [[ ! -f "$env_file" ]] || "$replace_atlas_uri"; then
-  if ! IFS= read -rs -p 'Atlas connection URI: ' atlas_uri; then
-    printf '\nAn Atlas connection URI is required.\n' >&2
-    exit 1
-  fi
-  printf '\n'
-  if [[ "$atlas_uri" == mongodb+srv://*mongodb+srv://* ]]; then
-    printf 'The Atlas URI was pasted twice. Run the installer again and paste it once.\n' >&2
-    exit 1
+  if [[ -z "$atlas_uri" ]]; then
+    if ! IFS= read -rs -p 'Atlas connection URI: ' atlas_uri; then
+      printf '\nAn Atlas connection URI is required.\n' >&2
+      exit 1
+    fi
+    printf '\n'
+    if [[ "$atlas_uri" == mongodb+srv://*mongodb+srv://* ]]; then
+      if ! atlas_uri="$(collapse_atlas_paste "$atlas_uri")"; then
+        printf 'The paste contains different URIs. Run the installer again and use one URI.\n' >&2
+        exit 1
+      fi
+      printf 'Detected two identical copies and used one.\n'
+    fi
   fi
   if [[ "$atlas_uri" != mongodb+srv://* || "$atlas_uri" == *"'"* || "$atlas_uri" == *[$'\r\t\n ']* ]]; then
     printf 'Use an Atlas SRV connection URI with URL-encoded credentials.\n' >&2
