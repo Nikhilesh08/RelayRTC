@@ -1,5 +1,7 @@
 {
 	admin off
+	# Clients opening an IP URL can omit SNI.
+	default_sni {$PUBLIC_IP}
 	auto_https disable_redirects
 }
 

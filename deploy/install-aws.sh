@@ -111,7 +111,9 @@ systemctl enable --now docker
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$project_dir"
-docker compose -f deploy/compose.aws.yml up -d --build
+docker compose -f deploy/compose.aws.yml up -d --build relayrtc
+# Replace the proxy container so it mounts the current Caddyfile on reruns.
+docker compose -f deploy/compose.aws.yml up -d --force-recreate caddy
 
 for attempt in $(seq 1 30); do
   if curl --fail --silent --noproxy '*' --connect-timeout 2 --max-time 4 \
